@@ -7,7 +7,7 @@
 
 > English version: [README.md](README.md)
 >
-> 发布说明: [docs/version/1.0.0.md](docs/version/1.0.0.md)
+> 发布说明: [docs/version/1.0.1.md](docs/version/1.0.1.md)
 
 项目名是 `ptrace-inject-cpp`；生成的库、头文件和公开 API 仍然叫 `ptrace_inject`。
 

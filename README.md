@@ -6,7 +6,7 @@ A C++ port of [Artemis21/ptrace-inject](https://github.com/Artemis21/ptrace-inje
 
 > Chinese version: [README.ZH.md](README.ZH.md)
 >
-> Release notes: [docs/version/1.0.0.md](docs/version/1.0.0.md)
+> Release notes: [docs/version/1.0.1.md](docs/version/1.0.1.md)
 
 The project is named `ptrace-inject-cpp`; the library artifact, header, and
 public API keep the name `ptrace_inject`.

@@ -37,20 +37,45 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=${{ matrix.shared }} \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+            -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib' \
             -DCMAKE_C_FLAGS="-Werror" \
             -DCMAKE_CXX_FLAGS="-Werror"
           cmake --build build --parallel
 
+      - name: Stage artifacts
+        run: |
+          mkdir -p dist/bin dist/lib dist/include dist/examples
+          cp build/ptrace-inject-cpp dist/bin/
+          cp -a build/libptrace_inject.* dist/lib/
+          cp build/example_by_pid build/example_by_name dist/examples/
+          cp build/libptrace_inject_sample.so dist/examples/
+          cp include/ptrace_inject.h dist/include/
+          cp README.md README.ZH.md LICENSE dist/
+          mkdir -p dist/docs
+          cp -r docs/version dist/docs/
+
+          version=$(sed -n 's/^#define PTRACE_INJECT_VERSION_STRING "\(.*\)"/\1/p' include/ptrace_inject.h)
+          {
+            echo "ptrace-inject-cpp ${version} (${{ matrix.name }})"
+            echo
+            echo "bin/       command line tool"
+            echo "lib/       libptrace_inject (static or shared)"
+            echo "include/   ptrace_inject.h"
+            echo "examples/  example_by_pid, example_by_name, libptrace_inject_sample.so"
+            echo "docs/      release notes"
+            if [ "${{ matrix.shared }}" = "ON" ]; then
+              echo "           Shared binaries use an \$ORIGIN/../lib runpath."
+            fi
+            echo
+            echo "Quick start:"
+            echo "  ./bin/ptrace-inject-cpp -p <PID> ./examples/libptrace_inject_sample.so"
+          } > dist/LAYOUT.txt
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ptrace-inject-${{ matrix.name }}
-          path: |
-            build/libptrace_inject.*
-            build/ptrace-inject-cpp
-            build/example_by_pid
-            build/example_by_name
-            build/libptrace_inject_sample.so
-            include/ptrace_inject.h
+          name: ptrace-inject-cpp-${{ matrix.name }}
+          path: dist/
           if-no-files-found: error
           retention-days: 14

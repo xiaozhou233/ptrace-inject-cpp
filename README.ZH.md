@@ -1,15 +1,17 @@
 # ptrace-inject-cpp
 
-> English version: [README.md](README.md)
-
-一个用 `ptrace` 向 x86-64 Linux 进程注入共享库的 C++ 实现。
+用 `ptrace` 向 x86-64 Linux 进程注入共享库的 C++ 实现。
 
 本项目是 [Artemis21/ptrace-inject](https://github.com/Artemis21/ptrace-inject)
 的 C++ 移植版。
 
+> English version: [README.md](README.md)
+>
+> 发布说明: [docs/version/1.0.0.md](docs/version/1.0.0.md)
+
 项目名是 `ptrace-inject-cpp`；生成的库、头文件和公开 API 仍然叫 `ptrace_inject`。
 
-提供两样东西：
+本仓库提供：
 
 - **一个 C ABI 库** `libptrace_inject`（实现是 C++，头文件可直接给 C/C++ 用）；
 - **一个薄命令行工具** `ptrace-inject-cpp`，以及几个示例程序。
@@ -23,16 +25,13 @@ ELF 解析。
 ```
 include/ptrace_inject.h   # 公开 C API
 src/
-├── library.cpp           # C ABI 实现、attach/inject/detach 编排
-├── log.cpp/.h            # 内部日志回调
-├── inject.cpp/.h         # 选补丁点、选栈、远程调用、注入流程
-├── ptrace_utils.cpp/.h   # attach/detach、寄存器、wait_for_trap
-├── symbols.cpp/.h        # malloc/dlopen/free 地址定位与换算
-├── maps.cpp/.h           # /proc/<pid>/maps 解析、地址检查
-├── memory.cpp/.h         # /proc/<pid>/mem 读写
-├── process_lookup.cpp/.h # 按名字找 PID
-├── util.cpp/.h           # 错误、字符串工具
 ├── config.h              # shellcode、栈余量等常量
+├── common.h              # 日志与字符串/errno 工具
+├── process.h/.cpp        # maps、memory、按名字找 PID
+├── symbols.h/.cpp        # malloc/dlopen/free 定位与重定位
+├── ptrace_utils.h/.cpp   # attach/detach、寄存器、wait_for_trap
+├── inject.h/.cpp         # 选补丁点、选栈、远程调用
+├── library.cpp           # C ABI 实现、attach/inject/detach 编排
 └── main.cpp              # CLI
 examples/
 ├── inject_by_pid.c       # C 调用示例
@@ -41,39 +40,43 @@ examples/
 CMakeLists.txt
 ```
 
+`src/config.h` 保存 shellcode 和可调参数，`src/common.h` 保存日志和小工具；
+每个模块保留自己的内部头文件，公开头文件不会暴露任何内部类型。
+
 ## 构建
 
 ```bash
-cd /path/to/ptrace-inject-cpp
-
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
+cmake --build build --parallel
 ```
 
-默认生成静态库。要生成共享库：
+默认生成静态库。要生成共享库，使用单独的构建目录：
 
 ```bash
 cmake -S . -B build-shared -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build-shared -j
+cmake --build build-shared --parallel
 ```
 
 可选开关：
 
-```bash
+```
 -DPTRACE_INJECT_BUILD_CLI=OFF       # 不构建 ptrace-inject-cpp
 -DPTRACE_INJECT_BUILD_EXAMPLES=OFF  # 不构建示例
 ```
 
-构建产物：
+构建产物（静态构建）：
 
 ```
 build/libptrace_inject.a          # 静态库（默认）
-build-shared/libptrace_inject.so  # 共享库（BUILD_SHARED_LIBS=ON 时的目录）
-build/ptrace-inject-cpp               # CLI
+build/ptrace-inject-cpp           # CLI
 build/example_by_pid              # C 示例
 build/example_by_name             # C++ 示例
 build/libptrace_inject_sample.so
 ```
+
+使用 `BUILD_SHARED_LIBS=ON` 时，共享库位于
+`build-shared/libptrace_inject.so`。本项目刻意**不做安装规则**，直接让编译器
+指向 `include/` 和 `build/` 即可（见下文）。
 
 ## 作为库使用
 
@@ -127,8 +130,6 @@ int main(void) {
 
 ### 链接构建产物
 
-不做安装，直接指向本仓库的 `include/` 和 `build/` 即可。
-
 C++ 程序：
 
 ```bash
@@ -151,7 +152,7 @@ gcc app.c -I/path/to/ptrace-inject-cpp/include \
 LD_LIBRARY_PATH=/path/to/ptrace-inject-cpp/build-shared ./app
 ```
 
-如果自己的项目也用 CMake，可以直接 `add_subdirectory`，不需要安装：
+如果自己的项目也用 CMake，可以直接 `add_subdirectory`：
 
 ```cmake
 # 你的 project() 里要启用 CXX（库本身是 C++；这点在 add_subdirectory 时很关键）
@@ -190,8 +191,6 @@ target_link_libraries(app PRIVATE ptrace_inject)
 
 ## 示例程序
 
-仓库里带了三个示例：
-
 ```bash
 # 1. 示例被注入库：constructor 会打印并写 /tmp/ptrace_inject_sample.txt
 ./build/libptrace_inject_sample.so
@@ -216,9 +215,9 @@ target_link_libraries(app PRIVATE ptrace_inject)
 
 ### 2. 找位置并写入 shellcode
 
-在真正改写前先做完整校验（见「安全措施」），然后从 `/proc/<pid>/maps` 选一个
-private、file-backed、可执行的映射，按页对齐挑一个没有已停线程 RIP 落在其中的
-地址，保存原始 6 字节后通过 `/proc/<pid>/mem` 的 `pwrite` 写入：
+在真正改写前先做完整校验（见「安全措施」），然后从**一次** `/proc/<pid>/maps`
+快照里选一个 private、file-backed、可执行的映射，按页对齐挑一个没有已停线程
+RIP 落在其中的地址，保存原始 6 字节后通过 `/proc/<pid>/mem` 的 `pwrite` 写入：
 
 ```asm
 90              nop
@@ -260,17 +259,14 @@ PTRACE_GETREGS 读 rax 作为返回值
 `rip = shellcode + 2` 跳过两个 `nop`。如果内核恢复线程时把 RIP 回退 2 字节，
 就会落到 `nop` 上，nop slide 仍然能走到 `call r9`。
 
-### 5. 加载 `.so`
+### 5. 加载 `.so` 并恢复
 
 1. `canonicalize` 路径并补 `\0`；
 2. 远程 `malloc(path_len)`；
 3. 把路径写进目标进程那块内存；
 4. 远程 `dlopen(path_addr, RTLD_LAZY)`；
-5. 远程 `free(path_addr)`。
-
-### 6. 恢复
-
-把原始 6 字节写回，恢复完整寄存器，`PTRACE_DETACH` 所有线程。
+5. 远程 `free(path_addr)`；
+6. 把原始 6 字节写回，恢复完整寄存器，`PTRACE_DETACH` 所有线程。
 
 ## 安全措施
 
@@ -313,6 +309,10 @@ cat /tmp/ptrace_inject_sample.txt
   `/proc/sys/kernel/yama/ptrace_scope`，或目标自己调用 `PR_SET_PTRACER`。
 - **两边 libc 必须一致**：会用 `device:inode` 检测并拒绝不一致的
   `libc.so.6`/`libdl.so.2`，但仍要求两边是同一份构建。
+- **注入器不要链接目标没有的 allocator/拦截器库**：`malloc`、`dlopen`、`free`
+  通过 `dlsym(RTLD_DEFAULT, ...)` 解析。如果注入器链接了目标进程没有的
+  allocator 或插桩库（例如 ASan、tcmalloc、jemalloc），符号会解析到那个库，
+  注入会因为目标里找不到该共享对象而失败。构建注入器时不要链接这类库。
 - **可能死锁**：注入时其他线程全部停住。如果某个线程正好持有
   `malloc`/动态链接器的锁，目标里的 `dlopen` 会卡住。
 - **仍然是临时改写代码**：补丁点避开了当前 RIP 并会立即恢复，但本质上还是
@@ -326,4 +326,4 @@ cat /tmp/ptrace_inject_sample.txt
 ## 致谢
 
 本项目是 [Artemis21/ptrace-inject](https://github.com/Artemis21/ptrace-inject)
-的 C++ 移植版。整体思路、基于 shellcode 的注入方式以及很多设计细节都来自原项目。
+的 C++ 移植版。整体思路、基于 shellcode 的注入方式以及许多设计细节都来自原项目。

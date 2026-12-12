@@ -18,14 +18,10 @@ option(PTRACE_INJECT_BUILD_EXAMPLES "Build the examples" ON)
 
 add_library(ptrace_inject
   src/library.cpp
-  src/log.cpp
-  src/util.cpp
-  src/maps.cpp
-  src/memory.cpp
-  src/ptrace_utils.cpp
+  src/process.cpp
   src/symbols.cpp
+  src/ptrace_utils.cpp
   src/inject.cpp
-  src/process_lookup.cpp
 )
 
 add_library(ptrace_inject::ptrace_inject ALIAS ptrace_inject)

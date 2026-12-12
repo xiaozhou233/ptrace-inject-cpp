@@ -5,6 +5,8 @@ Shared library injection for x86-64 Linux using ptrace, in C++.
 A C++ port of [Artemis21/ptrace-inject](https://github.com/Artemis21/ptrace-inject).
 
 > Chinese version: [README.ZH.md](README.ZH.md)
+>
+> Release notes: [docs/version/1.0.0.md](docs/version/1.0.0.md)
 
 The project is named `ptrace-inject-cpp`; the library artifact, header, and
 public API keep the name `ptrace_inject`.
@@ -24,16 +26,13 @@ detach. There is no spawn mode and no ELF parsing.
 ```
 include/ptrace_inject.h   # public C API
 src/
+├── config.h              # shellcode and tuning constants
+├── common.h              # logging and small helpers
+├── process.h/.cpp        # maps, memory, PID lookup
+├── symbols.h/.cpp        # malloc/dlopen/free relocation
+├── ptrace_utils.h/.cpp   # attach/detach, registers, wait_for_trap
+├── inject.h/.cpp         # patch-site/stack selection, remote calls
 ├── library.cpp           # C ABI implementation, attach/inject/detach flow
-├── log.cpp/.h            # internal logging callback
-├── inject.cpp/.h         # patch-site/stack selection, remote calls
-├── ptrace_utils.cpp/.h   # attach/detach, registers, wait_for_trap
-├── symbols.cpp/.h        # locate and relocate malloc/dlopen/free
-├── maps.cpp/.h           # /proc/<pid>/maps parsing, address checks
-├── memory.cpp/.h         # /proc/<pid>/mem read/write
-├── process_lookup.cpp/.h # find a PID by executable name
-├── util.cpp/.h           # error and string helpers
-├── config.h              # shellcode, stack margin, etc.
 └── main.cpp              # CLI
 examples/
 ├── inject_by_pid.c       # C usage example
@@ -42,40 +41,43 @@ examples/
 CMakeLists.txt
 ```
 
+`src/config.h` holds the shellcode and tuning constants; `src/common.h` holds
+logging and small helpers. Each module keeps its own internal header, and the
+public header never exposes internal types.
+
 ## Building
 
 ```bash
-cd /path/to/ptrace-inject-cpp
-
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
+cmake --build build --parallel
 ```
 
-This builds a static library by default. To build a shared library instead:
+This builds a static library by default. For a shared library, use a separate
+build directory:
 
 ```bash
 cmake -S . -B build-shared -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build-shared -j
+cmake --build build-shared --parallel
 ```
 
 Optional switches:
 
-```bash
+```
 -DPTRACE_INJECT_BUILD_CLI=OFF       # do not build ptrace-inject-cpp
 -DPTRACE_INJECT_BUILD_EXAMPLES=OFF  # do not build the examples
 ```
 
-Build artifacts:
+Artifacts (static build):
 
 ```
 build/libptrace_inject.a          # static library (default)
-build-shared/libptrace_inject.so  # shared library (with BUILD_SHARED_LIBS=ON)
-build/ptrace-inject-cpp               # CLI
+build/ptrace-inject-cpp           # CLI
 build/example_by_pid              # C example
 build/example_by_name             # C++ example
 build/libptrace_inject_sample.so
 ```
 
+With `BUILD_SHARED_LIBS=ON` the library is `build-shared/libptrace_inject.so`.
 There are intentionally **no install rules**; point your build at `include/`
 and `build/` directly (see below).
 
@@ -133,9 +135,6 @@ int main(void) {
 
 ### Linking against the build tree
 
-No installation is required; point the compiler at this repository's
-`include/` and `build/` directories.
-
 C++ program:
 
 ```bash
@@ -159,8 +158,7 @@ gcc app.c -I/path/to/ptrace-inject-cpp/include \
 LD_LIBRARY_PATH=/path/to/ptrace-inject-cpp/build-shared ./app
 ```
 
-If your project also uses CMake, you can use `add_subdirectory`; no install
-step is needed:
+If your project also uses CMake, you can use `add_subdirectory`:
 
 ```cmake
 # Your project() must enable CXX (the library is C++; this matters with
@@ -200,8 +198,6 @@ Example output:
 
 ## Example programs
 
-The repository ships three examples:
-
 ```bash
 # 1. Sample library to inject: its constructor prints and writes
 #    /tmp/ptrace_inject_sample.txt.
@@ -224,16 +220,15 @@ The repository ships three examples:
 
 `attach_all_threads()` walks `/proc/<pid>/task` and calls `PTRACE_ATTACH` +
 `waitpid` for each thread. The target may create new threads while we are
-attaching, so it re-scans and stops those too (up to `kMaxAttachRounds`
-rounds).
+attaching, so it re-scans and stops those too (up to `kMaxAttachRounds` rounds).
 
 ### 2. Choose a place and write the shellcode
 
-Everything is validated first (see "Safety measures"). Then it picks a
-private, file-backed, executable mapping from `/proc/<pid>/maps`, chooses a
-page-aligned address in it that no stopped thread is currently executing at,
-saves the original 6 bytes, and writes the shellcode via `pwrite` on
-`/proc/<pid>/mem`:
+Everything is validated first (see "Safety measures"), then it picks a private,
+file-backed, executable mapping from a single `/proc/<pid>/maps` snapshot,
+chooses a page-aligned address in it that no stopped thread is currently
+executing at, saves the original 6 bytes, and writes the shellcode via `pwrite`
+on `/proc/<pid>/mem`:
 
 ```asm
 90              nop
@@ -244,10 +239,10 @@ cc              int3
 
 ### 3. Compute the address of the functions in the target
 
-`dlsym(RTLD_DEFAULT, ...)` gives the local addresses of `malloc`, `dlopen`,
-and `free`. `dladdr` tells us which shared object owns each symbol (on new
-glibc `dlopen` is in `libc.so.6`; on old glibc it may be in `libdl.so.2`).
-The target address is computed from the object's base in both processes:
+`dlsym(RTLD_DEFAULT, ...)` gives the local addresses of `malloc`, `dlopen`, and
+`free`. `dladdr` tells us which shared object owns each symbol (on new glibc
+`dlopen` is in `libc.so.6`; on old glibc it may be in `libdl.so.2`). The target
+address is computed from the object's base in both processes:
 
 ```text
 target address = local symbol address
@@ -276,22 +271,19 @@ waitpid until SIGTRAP, and RIP must be exactly shellcode + 6
 PTRACE_GETREGS, read rax as the return value
 ```
 
-`rip = shellcode + 2` skips the two `nop`s. If the kernel rewinds RIP by 2
-when resuming the thread, execution starts at the `nop`s instead, and the nop
-slide still reaches `call r9`.
+`rip = shellcode + 2` skips the two `nop`s. If the kernel rewinds RIP by 2 when
+resuming the thread, execution starts at the `nop`s instead, and the nop slide
+still reaches `call r9`.
 
-### 5. Load the `.so`
+### 5. Load the `.so` and restore
 
 1. Canonicalize the path and append `\0`;
 2. remotely call `malloc(path_len)`;
 3. write the path into that target memory;
 4. remotely call `dlopen(path_addr, RTLD_LAZY)`;
-5. remotely call `free(path_addr)`.
-
-### 6. Restore
-
-Write the original 6 bytes back, restore all registers, and `PTRACE_DETACH`
-every thread.
+5. remotely call `free(path_addr)`;
+6. write the original 6 bytes back, restore all registers, and `PTRACE_DETACH`
+   every thread.
 
 ## Safety measures
 
@@ -300,9 +292,9 @@ every thread.
   the shellcode is written. On failure the target has not been modified at all.
 - **Refuse dangerous targets**: `pid <= 1` (init) and the injector itself are
   rejected.
-- **Keep the patch site away from executing code**: only private,
-  file-backed, executable mappings are considered, and any page containing a
-  stopped thread's current RIP is skipped.
+- **Keep the patch site away from executing code**: only private, file-backed,
+  executable mappings are considered, and any page containing a stopped
+  thread's current RIP is skipped.
 - **Do not clobber the red zone**: remote calls use `(rsp - 256) & ~0xf` and
   verify that the address is in a writable mapping.
 - **Only accept our own SIGTRAP**: when waiting for `int3`, it also checks
@@ -345,6 +337,12 @@ the target process.
 - **Both sides must use the same libc**: inconsistent `libc.so.6` /
   `libdl.so.2` builds are detected and rejected via `device:inode`, but the
   two processes still need the same build.
+- **No allocator/interceptor libraries in the injector**: `malloc`, `dlopen`,
+  and `free` are resolved with `dlsym(RTLD_DEFAULT, ...)`. If the injector
+  links an allocator or instrumentation library that the target does not have
+  (for example ASan, tcmalloc, or jemalloc), the symbol resolves into that
+  library and injection fails because its object is absent from the target.
+  Build the injector without such libraries.
 - **Possible deadlock**: all other threads are stopped during injection. If
   one of them holds the `malloc` or dynamic-linker lock, the remote `dlopen`
   can hang.

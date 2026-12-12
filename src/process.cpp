@@ -54,6 +54,7 @@ std::vector<Mapping> read_maps(pid_t pid) {
     try {
       map.start = std::stoull(range.substr(0, dash), nullptr, 16);
       map.end = std::stoull(range.substr(dash + 1), nullptr, 16);
+      map.offset = std::stoull(offset, nullptr, 16);
       map.inode = std::stoull(inode, nullptr, 10);
     } catch (const std::exception&) {
       continue;
@@ -97,12 +98,12 @@ bool address_is_writable(const std::vector<Mapping>& maps,
 ObjectInfo find_object(pid_t pid, const std::vector<Mapping>& maps,
                        const std::string& object_name) {
   for (const Mapping& map : maps) {
-    if (file_name_of(map.path) == object_name) {
+    if (map.offset == 0 && file_name_of(map.path) == object_name) {
       return ObjectInfo{map.start, map.dev, map.inode};
     }
   }
-  throw std::runtime_error("could not find " + object_name + " in process " +
-                           std::to_string(pid));
+  throw std::runtime_error("could not find the load base of " + object_name +
+                           " in process " + std::to_string(pid));
 }
 
 // ---------------------------------------------------------------------------

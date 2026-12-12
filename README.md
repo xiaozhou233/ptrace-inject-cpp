@@ -250,6 +250,9 @@ target address = local symbol address
                + target object base
 ```
 
+The base is taken from the object's mapping at file offset 0; if no such
+mapping exists, injection is refused instead of guessing.
+
 After relocation it verifies that both sides use the same `device:inode` for
 that object and that the resulting address is executable in the target.
 Otherwise it refuses to continue.

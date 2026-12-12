@@ -15,6 +15,7 @@
 struct Mapping {
   std::uint64_t start = 0;
   std::uint64_t end = 0;
+  std::uint64_t offset = 0;
   std::string dev;
   std::uint64_t inode = 0;
   std::string perms;
@@ -40,8 +41,8 @@ bool address_is_executable(const std::vector<Mapping>& maps,
 bool address_is_writable(const std::vector<Mapping>& maps,
                          std::uint64_t address);
 
-// Find the first mapping (file offset 0, i.e. the load base) of a shared
-// object identified by its file name.
+// Find the load base of a shared object identified by its file name: the
+// mapping at file offset 0.  Throws if there is no such mapping.
 ObjectInfo find_object(pid_t pid, const std::vector<Mapping>& maps,
                        const std::string& object_name);
 
